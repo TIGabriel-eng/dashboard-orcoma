@@ -63,6 +63,7 @@
   {% endif %}
 
   {% if pode_acessos %}
+  <a href="{% url 'orcoma_admin:acessos' %}?periodo={{ periodo_atual }}" style="text-decoration: none; color: inherit; display: block;" title="Ver quem acessou">
   <div class="stat-card card-panel">
     <div class="stat-top">
       <span class="stat-label">Acessos ({{ periodo_atual|capfirst }})</span>
@@ -78,6 +79,7 @@
       {{ variacao_acessos }}% vs período anterior
     </div>
   </div>
+  </a>
   {% endif %}
 
   {% if pode_comercial %}

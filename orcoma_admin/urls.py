@@ -19,10 +19,16 @@ from django.conf import settings
 from django.views.static import serve as static_serve
 from django.views.generic import RedirectView
 from core.admin import admin_site
+from core import reset_views
 
 urlpatterns = [
     # A raiz sempre redireciona para o painel administrativo
     path('', RedirectView.as_view(url='/admin/', permanent=False)),
+    # Esqueci a minha senha (antes do admin/ para não cair nas rotas do admin)
+    path('admin/password_reset/', reset_views.PasswordResetView, name='admin_password_reset'),
+    path('admin/password_reset/done/', reset_views.PasswordResetDoneView, name='password_reset_done'),
+    path('admin/reset/<uidb64>/<token>/', reset_views.PasswordResetConfirmView, name='password_reset_confirm'),
+    path('admin/reset/done/', reset_views.PasswordResetCompleteView, name='password_reset_complete'),
     path('admin/', admin_site.urls),
     path('ckeditor5/', include('django_ckeditor_5.urls')),
     path('', include('core.urls')),

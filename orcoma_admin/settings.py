@@ -71,6 +71,8 @@ MIDDLEWARE = [
 # Libera apenas a origem de produção; em dev o Vite faz proxy (same-origin).
 CORS_ALLOWED_ORIGINS = [
     'https://grupo-orcoma.vercel.app',
+    'https://orcoma.com.br',
+    'https://www.orcoma.com.br',
 ]
 
 ROOT_URLCONF = 'orcoma_admin.urls'
@@ -269,7 +271,6 @@ CKEDITOR_5_CONFIGS = {
             ],
             'styles': ['full', 'side', 'alignLeft', 'alignCenter', 'alignRight', 'block'],
             'resizeOptions': [
-                {'name': 'resizeImage:original', 'value': None, 'icon': 'original'},
                 {'name': 'resizeImage:25', 'value': '25', 'icon': 'small'},
                 {'name': 'resizeImage:50', 'value': '50', 'icon': 'medium'},
                 {'name': 'resizeImage:75', 'value': '75', 'icon': 'large'},

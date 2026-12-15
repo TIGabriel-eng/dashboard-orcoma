@@ -1,0 +1,171 @@
+{% extends 'admin/change_form.html' %}
+{% block extrabody %}{{ block.super }}
+<style>
+  /* Formulário do blog: Resumo e Conteúdo ocupam toda a largura disponível */
+  body.model-postblog .form-row textarea,
+  body.model-postblog .ck-editor-container,
+  body.model-postblog .ck-editor-container .ck.ck-editor,
+  body.model-postblog .docx-import { max-width: none; width: 100%; }
+  /* A barra de importação e o editor precisam empilhar, não ficar lado a lado */
+  body.model-postblog .form-row div:has(> .docx-import) { display: flex; flex-direction: column; align-items: stretch; }
+  .docx-import {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    max-width: 600px; margin: 0 0 10px; padding: 12px 14px;
+    background: var(--input); border: 2px dashed var(--border); border-radius: var(--radius);
+    font-size: 14px; color: var(--foreground);
+  }
+  .docx-import.is-over { border-color: var(--ring); background: color-mix(in oklab, var(--ring) 12%, var(--input)); }
+  .docx-import .docx-text { flex: 1 1 260px; }
+  .docx-import .docx-text strong { display: block; font-weight: 600; }
+  .docx-import .docx-text small { color: #6b7280; }
+  .docx-import button {
+    background: #1a1aff; color: #fff; border: none; border-radius: 8px;
+    padding: 9px 16px; font-weight: 600; cursor: pointer; font-size: 14px;
+  }
+  .docx-import button:disabled { opacity: .6; cursor: wait; }
+  .docx-import .docx-msg { width: 100%; font-size: 13px; }
+  .docx-import .docx-msg.erro { color: #b30000; }
+  .docx-import .docx-msg.ok { color: #047857; }
+</style>
+<script>
+  (function () {
+    // Importação de .docx desativada por enquanto. Para reativar, troque para true.
+    var IMPORTACAO_ATIVA = false;
+    if (!IMPORTACAO_ATIVA) return;
+
+    var URL_IMPORT = "{% url 'admin:core_postblog_importar_docx' %}";
+    var TEXTAREA_ID = 'id_conteudo';
+    var barra = null;
+
+    function getCsrf() {
+      var el = document.querySelector('input[name=csrfmiddlewaretoken]');
+      return el ? el.value : '';
+    }
+    function getTextarea() { return document.getElementById(TEXTAREA_ID); }
+    function getCampo() {
+      var t = getTextarea();
+      return t ? (t.closest('.form-row') || t.parentElement) : null;
+    }
+    function getEditor() {
+      return window.editors && window.editors[TEXTAREA_ID];
+    }
+    function temConteudo(html) {
+      return (html || '').replace(/<[^>]*>|&nbsp;|\s/g, '') !== '';
+    }
+    function mostrar(texto, tipo) {
+      if (!barra) return;
+      var msg = barra.querySelector('.docx-msg');
+      msg.textContent = texto || '';
+      msg.className = 'docx-msg ' + (tipo || '');
+    }
+
+    function aplicar(html) {
+      var editor = getEditor();
+      if (!editor) {
+        mostrar('O editor ainda está carregando. Tente novamente em instantes.', 'erro');
+        return false;
+      }
+      var atual = editor.getData();
+      if (temConteudo(atual)) {
+        var substituir = window.confirm(
+          'O campo Conteúdo já tem texto.\n\nOK = substituir pelo documento\nCancelar = adicionar o documento no final'
+        );
+        editor.setData(substituir ? html : atual + html);
+      } else {
+        editor.setData(html);
+      }
+      return true;
+    }
+
+    function enviar(arquivo) {
+      if (!arquivo) return;
+      if (!/\.docx$/i.test(arquivo.name)) {
+        mostrar('Envie um arquivo no formato .docx.', 'erro');
+        return;
+      }
+      var fd = new FormData();
+      fd.append('arquivo', arquivo);
+      var btn = barra && barra.querySelector('.docx-btn');
+      var input = barra && barra.querySelector('.docx-input');
+      if (btn) btn.disabled = true;
+      mostrar('Importando "' + arquivo.name + '"...', '');
+      fetch(URL_IMPORT, {
+        method: 'POST',
+        body: fd,
+        credentials: 'same-origin',
+        headers: { 'X-CSRFToken': getCsrf() }
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) throw new Error(data.erro || 'Falha ao importar o arquivo.');
+          return data;
+        });
+      }).then(function (data) {
+        if (aplicar(data.html)) mostrar('Documento importado com sucesso.', 'ok');
+      }).catch(function (err) {
+        mostrar(err.message || 'Falha ao importar o arquivo.', 'erro');
+      }).finally(function () {
+        if (btn) btn.disabled = false;
+        if (input) input.value = '';
+      });
+    }
+
+    function temArquivo(e) {
+      var dt = e.dataTransfer;
+      return !!(dt && dt.types && Array.prototype.indexOf.call(dt.types, 'Files') !== -1);
+    }
+    function sobCampo(e) {
+      var campo = getCampo();
+      return !!(campo && e.target && campo.contains(e.target));
+    }
+
+    // Captura no documento, antes do editor: o arquivo arrastado para o campo
+    // Conteúdo é tratado aqui e não é interceptado pelo CKEditor.
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      document.addEventListener(ev, function (e) {
+        if (!temArquivo(e) || !sobCampo(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        if (barra) barra.classList.add('is-over');
+      }, true);
+    });
+    document.addEventListener('dragleave', function (e) {
+      if (barra && !sobCampo(e)) barra.classList.remove('is-over');
+    }, true);
+    document.addEventListener('drop', function (e) {
+      if (!temArquivo(e) || !sobCampo(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (barra) barra.classList.remove('is-over');
+      enviar(e.dataTransfer.files[0]);
+    }, true);
+
+    function montarBarra() {
+      var textarea = getTextarea();
+      if (!textarea) return;
+      var alvo = textarea.closest('.ck-editor-container') || textarea.parentElement;
+      if (!alvo || document.querySelector('.docx-import')) return;
+
+      barra = document.createElement('div');
+      barra.className = 'docx-import';
+      barra.innerHTML =
+        '<div class="docx-text"><strong>Importar documento Word (.docx)</strong>' +
+        '<small>Arraste o arquivo para cá, para o campo Conteúdo, ou clique em "Escolher arquivo".</small></div>' +
+        '<button type="button" class="docx-btn">Escolher arquivo</button>' +
+        '<input type="file" accept=".docx" style="display:none" class="docx-input">' +
+        '<div class="docx-msg" aria-live="polite"></div>';
+      alvo.parentNode.insertBefore(barra, alvo);
+
+      var input = barra.querySelector('.docx-input');
+      barra.querySelector('.docx-btn').addEventListener('click', function () { input.click(); });
+      input.addEventListener('change', function () { enviar(input.files[0]); });
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', montarBarra);
+    } else {
+      montarBarra();
+    }
+  })();
+</script>
+{% endblock %}

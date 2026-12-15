@@ -4,11 +4,12 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import AdminPasswordChangeForm
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
-from django.http import HttpResponseForbidden
+from django.http import HttpResponse, HttpResponseForbidden
 from django.utils.translation import gettext_lazy as _
 from django.urls import path
 from django.shortcuts import render
-from django.db.models import Count, Sum
+from django.core.paginator import Paginator
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from django.utils.html import format_html, mark_safe
 from django_ckeditor_5.widgets import CKEditor5Widget
@@ -17,7 +18,11 @@ from datetime import timedelta
 from .models import Usuario, PostBlog, Ebook, Evento, PageView, ContactLead, JobApplication, Especialidade, NewsletterInscricao, Carrossel, SobreNosFoto, Cliente
 from django.db.models.functions import TruncDay, Lower
 from django.db.models import Count
-from collections import defaultdict
+from collections import Counter, defaultdict
+import csv
+import logging
+
+logger = logging.getLogger(__name__)
 import json
 
 
@@ -106,6 +111,83 @@ def _aplicar_cargo(user):
     user.save(update_fields=['is_staff', 'is_superuser'])
 
 
+# == Acessos: contagem "humana" (sem robôs nem tráfego interno) ==
+# Tokens de User-Agent de robôs, crawlers, previews e ferramentas HTTP
+BOTS_UA_TOKENS = (
+    'bot', 'crawl', 'spider', 'slurp', 'headless', 'facebookexternalhit',
+    'preview', 'curl', 'wget', 'python-requests', 'httpx', 'go-http-client',
+)
+# IPs do próprio computador de desenvolvimento (não são visitantes)
+IPS_INTERNOS = ('127.0.0.1', '::1')  # campo ip_address é inet no Postgres: só IPs válidos
+
+
+def _acessos_humanos(qs):
+    """Remove robôs, requisições sem User-Agent e IPs internos de um queryset de PageView."""
+    filtro_bot = Q()
+    for token in BOTS_UA_TOKENS:
+        filtro_bot |= Q(user_agent__icontains=token)
+    return qs.exclude(filtro_bot).exclude(user_agent='').exclude(ip_address__in=IPS_INTERNOS)
+
+
+def _variacao(atual, anterior):
+    """Variação percentual inteira entre dois valores."""
+    if anterior > 0:
+        return round((atual - anterior) / anterior * 100)
+    return 100 if atual > 0 else 0
+
+
+def _periodo_comparacao(start, end, periodo):
+    """Janela de comparação: mesmo tempo decorrido no período anterior.
+
+    Ex.: no mês, 1 a 7/nov é comparado com 1 a 7/out (e não com o fim de outubro).
+    """
+    decorrido = end - start
+    if periodo == 'dia':
+        prev_start = start - timedelta(days=1)
+    elif periodo == 'semana':
+        prev_start = start - timedelta(days=7)
+    elif periodo == 'ano':
+        prev_start = start.replace(year=start.year - 1)
+    else:  # mês
+        ano, mes = (start.year, start.month - 1) if start.month > 1 else (start.year - 1, 12)
+        prev_start = start.replace(year=ano, month=mes)
+    prev_end = min(prev_start + decorrido, start)
+    return prev_start, prev_end
+
+
+def _resumir_ua(user_agent):
+    """Converte o User-Agent em (navegador, sistema, dispositivo) legíveis."""
+    ua = (user_agent or '').lower()
+    if 'edg/' in ua or 'edge' in ua:
+        navegador = 'Edge'
+    elif 'opr/' in ua or 'opera' in ua:
+        navegador = 'Opera'
+    elif 'chrome' in ua or 'crios' in ua:
+        navegador = 'Chrome'
+    elif 'firefox' in ua or 'fxios' in ua:
+        navegador = 'Firefox'
+    elif 'safari' in ua:
+        navegador = 'Safari'
+    else:
+        navegador = 'Outro'
+
+    if 'android' in ua:
+        sistema = 'Android'
+    elif 'iphone' in ua or 'ipad' in ua or 'ios' in ua:
+        sistema = 'iOS'
+    elif 'windows' in ua:
+        sistema = 'Windows'
+    elif 'mac os' in ua or 'macintosh' in ua:
+        sistema = 'macOS'
+    elif 'linux' in ua:
+        sistema = 'Linux'
+    else:
+        sistema = 'Outro'
+
+    dispositivo = 'Celular' if sistema in ('Android', 'iOS') and 'ipad' not in ua else 'Computador'
+    return navegador, sistema, dispositivo
+
+
 class OrcomaAdminSite(AdminSite):
     site_header = 'Grupo Orcoma - Administração'
     site_title = 'Painel Administrativo'
@@ -117,13 +199,15 @@ class OrcomaAdminSite(AdminSite):
         custom_urls = [
             path('', self.admin_view(self.dashboard_view), name='index'),
             path('comercial/', self.admin_view(self.comercial_dashboard_view), name='comercial'),
+            path('acessos/', self.admin_view(self.acessos_view), name='acessos'),
         ]
         return custom_urls + urls
     
     def _get_period_filter(self, request, param_name='periodo'):
         """Retorna filtro de data baseado no parâmetro 'periodo' da URL"""
         periodo = request.GET.get(param_name, 'mes')
-        now = timezone.now()
+        # Usa o fuso de São Paulo: "início do mês" é 00:00 local, não 00:00 UTC
+        now = timezone.localtime(timezone.now())
         
         if periodo == 'dia':
             start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -136,6 +220,88 @@ class OrcomaAdminSite(AdminSite):
             start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         
         return start, now, periodo
+
+    def acessos_view(self, request):
+        """Detalhe do card 'Acessos': números do período e lista de visitas."""
+        if not _perfis_usuario(request.user)['pode_acessos']:
+            return HttpResponseForbidden('Sem permissão para ver os acessos.')
+
+        periodo_atual = request.GET.get('periodo', 'mes')
+        start, end, _ = self._get_period_filter(request)
+        prev_start, prev_end = _periodo_comparacao(start, end, periodo_atual)
+
+        base = _acessos_humanos(PageView.objects.all())
+        atuais = base.filter(timestamp__gte=start, timestamp__lte=end)
+        anteriores = base.filter(timestamp__gte=prev_start, timestamp__lt=prev_end)
+
+        total_visitas = atuais.count()
+        total_anterior = anteriores.count()
+        pessoas = atuais.values('ip_address').distinct().count()
+
+        paginas = list(
+            atuais.values('path').annotate(total=Count('id')).order_by('-total')[:10]
+        )
+
+        # Navegador, sistema e dispositivo são derivados do User-Agent (feito em Python)
+        resumo = Counter()
+        dispositivos = Counter()
+        for ua in atuais.values_list('user_agent', flat=True).iterator():
+            navegador, sistema, dispositivo = _resumir_ua(ua)
+            resumo[navegador] += 1
+            dispositivos[dispositivo] += 1
+
+        por_dia = list(
+            atuais.annotate(dia=TruncDay('timestamp'))
+            .values('dia').annotate(total=Count('id')).order_by('dia')
+        )
+        maior_dia = max((d['total'] for d in por_dia), default=0) or 1
+        dias = [
+            {
+                'label': timezone.localtime(d['dia']).strftime('%d/%m'),
+                'total': d['total'],
+                'pct': round(d['total'] / maior_dia * 100),
+            }
+            for d in por_dia
+        ]
+
+        visitas = atuais.order_by('-timestamp')
+        pagina = Paginator(visitas, 50).get_page(request.GET.get('page'))
+        linhas = []
+        for v in pagina.object_list:
+            navegador, sistema, dispositivo = _resumir_ua(v.user_agent)
+            linhas.append({
+                'quando': timezone.localtime(v.timestamp).strftime('%d/%m/%Y %H:%M:%S'),
+                'pagina': v.path,
+                'ip': v.ip_address or '-',
+                'navegador': navegador,
+                'sistema': sistema,
+                'dispositivo': dispositivo,
+            })
+
+        context = {
+            **self.each_context(request),
+            'title': 'Acessos',
+            'periodo_atual': periodo_atual,
+            'periodos_disponiveis': [
+                {'key': 'dia', 'label': 'Dia'},
+                {'key': 'semana', 'label': 'Semana'},
+                {'key': 'mes', 'label': 'Mês'},
+                {'key': 'ano', 'label': 'Ano'},
+            ],
+            'total_visitas': total_visitas,
+            'total_anterior': total_anterior,
+            'variacao': _variacao(total_visitas, total_anterior),
+            'pessoas': pessoas,
+            'paginas': paginas,
+            'navegadores': resumo.most_common(),
+            'dispositivos': dispositivos.most_common(),
+            'dias': dias,
+            'linhas': linhas,
+            'pagina': pagina,
+            'comparacao_inicio': timezone.localtime(prev_start).strftime('%d/%m'),
+            'comparacao_fim': timezone.localtime(prev_end).strftime('%d/%m'),
+        }
+        return render(request, 'admin/acessos.html', context)
 
     def dashboard_view(self, request):
         # Perfil de acesso do usuário (definido pelos grupos/cargos)
@@ -167,25 +333,21 @@ class OrcomaAdminSite(AdminSite):
         ]
 
         start, end, _ = self._get_period_filter(request)
-        periodo_duracao = end - start
-        periodo_anterior_start = start - periodo_duracao
 
         # == Estatísticas de Acessos (PageView) ==
         if pode_acessos:
-            total_acessos = PageView.objects.count()
-            acessos_periodo = PageView.objects.filter(timestamp__gte=start, timestamp__lte=end).count()
+            acessos_base = _acessos_humanos(PageView.objects.all())
+            total_acessos = acessos_base.count()
+            acessos_periodo = acessos_base.filter(timestamp__gte=start, timestamp__lte=end).count()
 
-            acessos_periodo_anterior = PageView.objects.filter(
-                timestamp__gte=periodo_anterior_start, timestamp__lt=start
+            prev_start, prev_end = _periodo_comparacao(start, end, periodo_atual)
+            acessos_periodo_anterior = acessos_base.filter(
+                timestamp__gte=prev_start, timestamp__lt=prev_end
             ).count()
-
-            if acessos_periodo_anterior > 0:
-                variacao_acessos = round((acessos_periodo - acessos_periodo_anterior) / acessos_periodo_anterior * 100)
-            else:
-                variacao_acessos = 100 if acessos_periodo > 0 else 0
+            variacao_acessos = _variacao(acessos_periodo, acessos_periodo_anterior)
 
             acessos_por_dia = (
-                PageView.objects
+                acessos_base
                 .filter(timestamp__gte=start, timestamp__lte=end)
                 .annotate(dia=TruncDay('timestamp'))
                 .values('dia')
@@ -205,13 +367,11 @@ class OrcomaAdminSite(AdminSite):
         if pode_comercial:
             total_contatos = ContactLead.objects.count()
             contatos_periodo = ContactLead.objects.filter(timestamp__gte=start, timestamp__lte=end).count()
+            prev_start, prev_end = _periodo_comparacao(start, end, periodo_atual)
             contatos_periodo_anterior = ContactLead.objects.filter(
-                timestamp__gte=periodo_anterior_start, timestamp__lt=start
+                timestamp__gte=prev_start, timestamp__lt=prev_end
             ).count()
-            if contatos_periodo_anterior > 0:
-                variacao_contatos = round((contatos_periodo - contatos_periodo_anterior) / contatos_periodo_anterior * 100)
-            else:
-                variacao_contatos = 100 if contatos_periodo > 0 else 0
+            variacao_contatos = _variacao(contatos_periodo, contatos_periodo_anterior)
 
             contatos_recentes = ContactLead.objects.all().order_by('-timestamp')[:10]
         else:
@@ -224,13 +384,11 @@ class OrcomaAdminSite(AdminSite):
         if pode_rh:
             total_candidaturas = JobApplication.objects.count()
             candidaturas_periodo = JobApplication.objects.filter(timestamp__gte=start, timestamp__lte=end).count()
+            prev_start, prev_end = _periodo_comparacao(start, end, periodo_atual)
             candidaturas_periodo_anterior = JobApplication.objects.filter(
-                timestamp__gte=periodo_anterior_start, timestamp__lt=start
+                timestamp__gte=prev_start, timestamp__lt=prev_end
             ).count()
-            if candidaturas_periodo_anterior > 0:
-                variacao_candidaturas = round((candidaturas_periodo - candidaturas_periodo_anterior) / candidaturas_periodo_anterior * 100)
-            else:
-                variacao_candidaturas = 100 if candidaturas_periodo > 0 else 0
+            variacao_candidaturas = _variacao(candidaturas_periodo, candidaturas_periodo_anterior)
 
             candidaturas_recentes = JobApplication.objects.all().order_by('-timestamp')[:10]
         else:
@@ -455,6 +613,44 @@ class PostBlogAdmin(admin.ModelAdmin):
             kwargs['widget'] = CKEditor5Widget(config_name='extends')
         return super().formfield_for_dbfield(db_field, request, **kwargs)
 
+    def get_urls(self):
+        custom = [
+            path(
+                'importar-docx/',
+                self.admin_site.admin_view(self.importar_docx_view),
+                name='core_postblog_importar_docx',
+            ),
+        ]
+        return custom + super().get_urls()
+
+    def importar_docx_view(self, request):
+        """Recebe um .docx e devolve o HTML para preencher o campo Conteúdo."""
+        from django.http import JsonResponse
+        from core.docx_import import docx_to_html
+
+        if request.method != 'POST':
+            return JsonResponse({'erro': 'Método não permitido.'}, status=405)
+        if not (self.has_add_permission(request) or self.has_change_permission(request)):
+            return JsonResponse({'erro': 'Sem permissão para editar posts.'}, status=403)
+
+        arquivo = request.FILES.get('arquivo')
+        if not arquivo:
+            return JsonResponse({'erro': 'Nenhum arquivo enviado.'}, status=400)
+        if not arquivo.name.lower().endswith('.docx'):
+            return JsonResponse({'erro': 'Envie um arquivo Word no formato .docx.'}, status=400)
+        if arquivo.size > 15 * 1024 * 1024:
+            return JsonResponse({'erro': 'Arquivo muito grande (limite de 15 MB).'}, status=400)
+
+        try:
+            conteudo_html = docx_to_html(arquivo)
+        except Exception:
+            logger.exception('Falha ao importar .docx no blog')
+            return JsonResponse(
+                {'erro': 'Não foi possível ler este arquivo. Salve-o novamente como .docx e tente de novo.'},
+                status=400,
+            )
+        return JsonResponse({'html': conteudo_html})
+
     def imagem_thumbnail(self, obj):
         if obj.imagem_destaque:
             return format_html(
@@ -481,12 +677,29 @@ class EbookAdmin(admin.ModelAdmin):
     )
 
 
+@admin.action(description='Exportar selecionados para CSV')
+def exportar_acessos_csv(modeladmin, request, queryset):
+    linhas = []
+    for v in queryset.order_by('-timestamp'):
+        navegador, sistema, dispositivo = _resumir_ua(v.user_agent)
+        linhas.append([
+            timezone.localtime(v.timestamp).strftime('%d/%m/%Y %H:%M:%S'),
+            v.path, v.ip_address or '', navegador, sistema, dispositivo,
+        ])
+    return _exportar_csv(
+        'acessos.csv',
+        ['Data/hora', 'Página', 'IP', 'Navegador', 'Sistema', 'Dispositivo'],
+        linhas,
+    )
+
+
 class PageViewAdmin(admin.ModelAdmin):
     list_display = ['path', 'ip_address', 'user_agent', 'timestamp']
     list_filter = ['timestamp']
     search_fields = ['path', 'ip_address', 'user_agent']
     readonly_fields = ['path', 'ip_address', 'user_agent', 'timestamp']
     list_per_page = 100
+    actions = [exportar_acessos_csv]
 
 
 class ContactLeadAdmin(admin.ModelAdmin):
@@ -616,11 +829,40 @@ class EspecialidadeAdmin(admin.ModelAdmin):
     imagem_thumbnail.short_description = 'Imagem'
 
 
+def _exportar_csv(nome_arquivo, cabecalho, linhas):
+    """Gera um CSV (separador ';', UTF-8 com BOM para abrir certo no Excel)."""
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{nome_arquivo}"'
+    response.write('﻿')
+    writer = csv.writer(response, delimiter=';')
+    writer.writerow(cabecalho)
+    writer.writerows(linhas)
+    return response
+
+
+@admin.action(description='Exportar selecionados para CSV')
+def exportar_newsletter_csv(modeladmin, request, queryset):
+    linhas = [
+        [
+            i.email, i.nome, i.celular, i.cnpj, i.get_origem_display(),
+            'Sim' if i.ativo else 'Não',
+            timezone.localtime(i.data_criacao).strftime('%d/%m/%Y %H:%M'),
+        ]
+        for i in queryset.order_by('-data_criacao')
+    ]
+    return _exportar_csv(
+        'newsletter.csv',
+        ['E-mail', 'Nome', 'Celular', 'CNPJ', 'Origem', 'Ativo', 'Data de inscrição'],
+        linhas,
+    )
+
+
 class NewsletterInscricaoAdmin(admin.ModelAdmin):
-    list_display = ['email', 'nome', 'origem', 'ativo', 'data_criacao']
+    list_display = ['email', 'nome', 'celular', 'cnpj', 'origem', 'ativo', 'data_criacao']
     list_filter = ['origem', 'ativo', 'data_criacao']
-    search_fields = ['email', 'nome']
+    search_fields = ['email', 'nome', 'celular', 'cnpj']
     readonly_fields = ['data_criacao']
+    actions = [exportar_newsletter_csv]
 
 
 class CarrosselAdmin(admin.ModelAdmin):
