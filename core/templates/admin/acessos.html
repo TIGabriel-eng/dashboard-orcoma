@@ -1,0 +1,135 @@
+{% extends 'admin/base_site.html' %}
+{% load static %}
+
+{% block content %}
+{{ block.super }}
+{% if not is_popup %}
+
+<div style="margin-bottom: 16px;">
+  <a href="{% url 'orcoma_admin:index' %}" style="font-size: 13px; color: var(--primary); text-decoration: none;">← Voltar ao dashboard</a>
+</div>
+
+<div style="margin-bottom: 20px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+  <span style="font-size: 14px; color: var(--muted-foreground);">Período:</span>
+  {% for p in periodos_disponiveis %}
+    <a href="?periodo={{ p.key }}"
+       style="padding: 6px 16px; border-radius: 20px; font-size: 13px; text-decoration: none;
+              background: {% if periodo_atual == p.key %}var(--primary){% else %}var(--card){% endif %};
+              color: {% if periodo_atual == p.key %}white{% else %}var(--foreground){% endif %};
+              border: 1px solid var(--border);">
+      {{ p.label }}
+    </a>
+  {% endfor %}
+</div>
+
+<section class="stats-grid">
+  <div class="stat-card card-panel highlighted">
+    <div class="stat-top"><span class="stat-label">Visitas no período</span></div>
+    <div class="stat-value">{{ total_visitas }}</div>
+    <div class="stat-change">
+      {% if variacao > 0 %}↑{% elif variacao < 0 %}↓{% else %}→{% endif %}
+      {{ variacao }}% vs mesmo intervalo do período anterior ({{ comparacao_inicio }} a {{ comparacao_fim }}: {{ total_anterior }} visitas)
+    </div>
+  </div>
+
+  <div class="stat-card card-panel">
+    <div class="stat-top"><span class="stat-label">Pessoas diferentes</span></div>
+    <div class="stat-value">{{ pessoas }}</div>
+    <div class="stat-change">IPs únicos no período</div>
+  </div>
+
+  <div class="stat-card card-panel">
+    <div class="stat-top"><span class="stat-label">Celular x Computador</span></div>
+    <div class="stat-value" style="font-size: 20px;">
+      {% for nome, qtd in dispositivos %}{{ nome }}: {{ qtd }}{% if not forloop.last %} · {% endif %}{% empty %}–{% endfor %}
+    </div>
+    <div class="stat-change">
+      {% for nome, qtd in navegadores %}{{ nome }} {{ qtd }}{% if not forloop.last %} · {% endif %}{% endfor %}
+    </div>
+  </div>
+</section>
+
+<div class="content-grid has-sidebar" style="margin-top: 20px;">
+  <div class="card-panel">
+    <div style="border-bottom: 1px solid var(--border); padding: 16px 20px;">
+      <h2 style="font-family: var(--font-display); font-size: 18px; font-weight: 600; margin: 0; color: var(--foreground);">Visitas por dia</h2>
+    </div>
+    <div style="padding: 16px 20px;">
+      {% for d in dias %}
+        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-size: 13px;">
+          <span style="width: 50px; color: var(--muted-foreground);">{{ d.label }}</span>
+          <div style="flex: 1; background: var(--muted, #f1f5f9); border-radius: 4px; height: 14px;">
+            <div style="width: {{ d.pct }}%; background: var(--primary); height: 14px; border-radius: 4px;"></div>
+          </div>
+          <span style="width: 40px; text-align: right;">{{ d.total }}</span>
+        </div>
+      {% empty %}
+        <p style="font-size: 13px; color: var(--muted-foreground);">Nenhuma visita neste período.</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card-panel">
+    <div style="border-bottom: 1px solid var(--border); padding: 16px 20px;">
+      <h2 style="font-family: var(--font-display); font-size: 18px; font-weight: 600; margin: 0; color: var(--foreground);">Páginas mais acessadas</h2>
+    </div>
+    <div style="padding: 16px 20px; font-size: 13px;">
+      {% for p in paginas %}
+        <div style="display: flex; justify-content: space-between; gap: 10px; padding: 4px 0;">
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ p.path|default:"/" }}</span>
+          <strong>{{ p.total }}</strong>
+        </div>
+      {% empty %}
+        <p style="color: var(--muted-foreground);">–</p>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="card-panel" style="margin-top: 20px;">
+  <div style="border-bottom: 1px solid var(--border); padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+    <div>
+      <h2 style="font-family: var(--font-display); font-size: 18px; font-weight: 600; margin: 0; color: var(--foreground);">Quem acessou</h2>
+      <p style="font-size: 12px; color: var(--muted-foreground); margin: 2px 0 0;">Visitas humanas do período, sem robôs e sem o seu IP de desenvolvimento. Visitante anônimo é identificado só pelo IP e pelo aparelho.</p>
+    </div>
+    <a href="{% url 'admin:core_pageview_changelist' %}" style="font-size: 12px; color: var(--primary); text-decoration: none;">Ver todos os registros</a>
+  </div>
+  <div style="overflow-x: auto;">
+    <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+      <thead>
+        <tr style="text-align: left; color: var(--muted-foreground);">
+          <th style="padding: 10px 20px;">Data/hora</th>
+          <th style="padding: 10px 20px;">Página</th>
+          <th style="padding: 10px 20px;">IP</th>
+          <th style="padding: 10px 20px;">Navegador</th>
+          <th style="padding: 10px 20px;">Sistema</th>
+          <th style="padding: 10px 20px;">Dispositivo</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for l in linhas %}
+        <tr style="border-top: 1px solid var(--border);">
+          <td style="padding: 10px 20px; white-space: nowrap;">{{ l.quando }}</td>
+          <td style="padding: 10px 20px;">{{ l.pagina|default:"/" }}</td>
+          <td style="padding: 10px 20px; font-family: monospace;">{{ l.ip }}</td>
+          <td style="padding: 10px 20px;">{{ l.navegador }}</td>
+          <td style="padding: 10px 20px;">{{ l.sistema }}</td>
+          <td style="padding: 10px 20px;">{{ l.dispositivo }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" style="padding: 20px; color: var(--muted-foreground);">Nenhuma visita neste período.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pagina.has_other_pages %}
+  <div style="padding: 14px 20px; display: flex; gap: 12px; align-items: center; font-size: 13px;">
+    {% if pagina.has_previous %}<a href="?periodo={{ periodo_atual }}&page={{ pagina.previous_page_number }}">← Anterior</a>{% endif %}
+    <span style="color: var(--muted-foreground);">Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+    {% if pagina.has_next %}<a href="?periodo={{ periodo_atual }}&page={{ pagina.next_page_number }}">Próxima →</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% endif %}
+{% endblock %}

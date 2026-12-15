@@ -160,7 +160,7 @@
       <h3><a href="{% url 'admin:core_postblog_change' post.pk %}">{{ post.titulo }}</a></h3>
       <div class="card-meta">
         <span class="status-badge {{ post.status }}">{{ post.get_status_display }}</span>
-        <span>{{ post.autor.get_full_name|default:post.autor.username }}</span>
+        <span>{% if post.autor %}{{ post.autor.get_full_name|default:post.autor.username }}{% else %}-{% endif %}</span>
         <span>{{ post.data_publicacao|date:"d/m/Y"|default:post.data_criacao|date:"d/m/Y" }}</span>
         <span>{{ post.visualizacoes }} views</span>
       </div>

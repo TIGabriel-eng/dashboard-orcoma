@@ -1,0 +1,12 @@
+{% extends 'admin/login.html' %}
+{% load static %}
+{% block content %}
+<div class="card-panel">
+  <div class="login-logo">
+    <img src="{% static 'images/grupo-orcoma-logo.png' %}" alt="Grupo Orcoma" class="login-logo-img" style="max-width:200px;height:auto;margin:0 auto 24px;display:block">
+  </div>
+  <p style="color:#ffffff;text-align:center;line-height:1.6;">Se existir uma conta com esse e-mail, enviamos um link para redefinir a senha. Verifique também a caixa de spam.</p>
+  <div class="password-reset-link"><a href="{% url 'admin:login' %}">Voltar para o login</a></div>
+</div>
+<div class="login-notice">Apenas pessoas autorizadas ao administrativo!</div>
+{% endblock %}

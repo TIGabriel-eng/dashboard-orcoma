@@ -271,7 +271,6 @@ CKEDITOR_5_CONFIGS = {
             ],
             'styles': ['full', 'side', 'alignLeft', 'alignCenter', 'alignRight', 'block'],
             'resizeOptions': [
-                {'name': 'resizeImage:original', 'value': None, 'icon': 'original'},
                 {'name': 'resizeImage:25', 'value': '25', 'icon': 'small'},
                 {'name': 'resizeImage:50', 'value': '50', 'icon': 'medium'},
                 {'name': 'resizeImage:75', 'value': '75', 'icon': 'large'},

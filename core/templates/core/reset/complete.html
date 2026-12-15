@@ -1,0 +1,14 @@
+{% extends 'admin/login.html' %}
+{% load static %}
+{% block content %}
+<div class="card-panel">
+  <div class="login-logo">
+    <img src="{% static 'images/grupo-orcoma-logo.png' %}" alt="Grupo Orcoma" class="login-logo-img" style="max-width:200px;height:auto;margin:0 auto 24px;display:block">
+  </div>
+  <p style="color:#ffffff;text-align:center;line-height:1.6;">Senha redefinida com sucesso!</p>
+  <div class="submit-row">
+    <a href="{% url 'admin:login' %}" style="display:block;text-align:center;background:#e8b800;color:#000000;text-decoration:none;font-weight:700;padding:16px;border-radius:var(--radius);">Ir para o login</a>
+  </div>
+</div>
+<div class="login-notice">Apenas pessoas autorizadas ao administrativo!</div>
+{% endblock %}

@@ -11,6 +11,12 @@
   #container { display: flex !important; }
   #header, .breadcrumbs, #nav-sidebar, .main .sidebar { display: none !important; }
   .custom-sidebar .sidebar-nav .nav-item .nav-icon svg { display: block; }
+  /* Editor de conteúdo do blog: área maior e com destaque */
+  .ck-editor-container, .ck-editor-container .ck.ck-editor { max-width: 600px; width: 100%; }
+  .ck.ck-editor { border-radius: var(--radius); }
+  .ck.ck-editor__main > .ck-editor__editable { min-height: 480px; font-size: 15px; line-height: 1.6; background: var(--input); border-color: var(--border) !important; }
+  .ck.ck-toolbar { background: var(--input) !important; border-color: var(--border) !important; border-radius: var(--radius) var(--radius) 0 0; }
+  .ck.ck-editor__main > .ck-editor__editable.ck-focused { border-color: var(--ring) !important; }
 </style>
 {% endblock %}
 
@@ -280,4 +286,5 @@
   </div> {# .page-content #}
 </div> {# .custom-main-wrapper #}
 {% endif %}
+{% include 'admin/_password_toggle.html' %}
 {% endblock %}

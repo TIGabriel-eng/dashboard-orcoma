@@ -142,7 +142,7 @@
 {% block nav-sidebar %}{% endblock %}
 {% block custom-topbar %}{% endblock %}
 {% block mobile-nav %}{% endblock %}
-{% block extrabody %}{% endblock %}
+{% block extrabody %}{% include 'admin/_password_toggle.html' %}{% endblock %}
 
 {% block content_title %}{% endblock %}
 
@@ -180,7 +180,7 @@
     {% url 'admin_password_reset' as password_reset_url %}
     {% if password_reset_url %}
     <div class="password-reset-link">
-      <a href="{{ password_reset_url }}">{% translate 'Forgotten your password or username?' %}</a>
+      <a href="{{ password_reset_url }}">Esqueci a minha senha</a>
     </div>
     {% endif %}
     <div class="submit-row">
